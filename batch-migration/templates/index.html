@@ -5,38 +5,111 @@
 <title>vmmig - Azure legacy VM size migration (NOT VALIDATED FOR PRODUCTION)</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  body { font-family: Segoe UI, Arial, sans-serif; margin: 0; background: #f6f7f9; color: #222; font-size: 13px; }
-  .vmmig-warning { background: #fff0f0; color: #c00000; border: 4px solid #c00000; padding: 12px 18px; margin: 10px;
-                   font-weight: bold; font-size: 15px; }
-  .vmmig-warning strong:first-child { font-size: 22px; }
-  header { padding: 6px 14px; }
-  h1 { font-size: 18px; margin: 4px 0; }
-  section { background: #fff; margin: 10px; padding: 10px 14px; border: 1px solid #ddd; border-radius: 4px; }
-  label { margin-right: 14px; white-space: nowrap; }
-  input[type=text] { padding: 3px 5px; }
-  button { padding: 4px 10px; cursor: pointer; }
+  :root { --bg: #0b1220; --panel: #111a2c; --panel2: #16213a; --border: #243251; --text: #e6edf7; --muted: #8b9bb4;
+          --accent: #2f8cff; --accent2: #1f6fd6; --warn: #f5a623; --ok: #3fb950; --err: #ff6b6b; --input: #0f1828; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif; margin: 0; background: var(--bg); color: var(--text); font-size: 13px; }
+  a { color: #6fb1ff; } a:hover { color: #9cc9ff; }
+  code { background: var(--input); padding: 0 4px; border-radius: 4px; }
+  .vmmig-warning { background: #2a0f14; color: #ff8a8a; border: 1px solid #8b1d2a; border-left: 6px solid #ff4d5e; padding: 10px 16px;
+                   margin: 0 0 18px; font-weight: 600; font-size: 12px; border-radius: 10px; }
+  .vmmig-warning strong:first-child { font-size: 15px; }
+  /* header */
+  .topbar { display: flex; align-items: center; gap: 18px; padding: 12px 28px; border-bottom: 1px solid var(--border);
+            background: linear-gradient(180deg, #121c30, #0e1626); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 14px; min-width: 300px; }
+  .brand h1 { font-size: 19px; margin: 0; font-weight: 700; letter-spacing: .2px; }
+  .brand .sub { color: var(--muted); font-size: 12.5px; max-width: 380px; }
+  .brand .build { color: var(--muted); font-size: 11.5px; margin-top: 3px; font-family: Consolas, "Cascadia Mono", monospace; }
+  .brand .build a { color: var(--accent); }
+  nav.tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  nav.tabs button { background: transparent; color: var(--muted); border: 1px solid var(--border); border-radius: 22px;
+                    padding: 9px 16px; font-size: 13px; line-height: 1.2; }
+  nav.tabs button:hover { color: var(--text); border-color: #3a4d75; }
+  nav.tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  nav.tabs .cnt { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px; border-radius: 9px; background: rgba(255,255,255,.18); font-size: 11px; }
+  .topright { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+  #modeBanner { margin: 0 0 14px; padding: 9px 16px; font-weight: 600; font-size: 13px; border-radius: 10px; color: #fff; }
+  #modeBanner.offline { background: #5b2fa0; } #modeBanner.dry { background: #a8650f; } #modeBanner.live { background: #b3202f; }
+  #hdrStatus { color: var(--warn); font-size: 12px; text-align: right; line-height: 1.35; }
+  #hdrReload { background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 8px 16px; font-weight: 600; }
+  /* panels */
+  main { max-width: 1640px; margin: 0 auto; padding: 22px 28px 40px; }
+  section { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 22px; margin-bottom: 18px; }
+  section[data-tab] { display: none; } section[data-tab].shown { display: block; }
+  section h2 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
+  section .lead { color: var(--muted); font-size: 12px; margin: 0 0 14px; }
+  .form { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-end; }
+  .form + .form, .bar + .bar { margin-top: 14px; }
+  .sep { border-top: 1px solid var(--border); margin: 16px 0; }
+  label { display: inline-flex; flex-direction: column; gap: 6px; color: #b4c2d8; font-size: 12px; margin-right: 10px; }
+  label:has(> input[type=checkbox]) { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+  input[type=text], select, textarea { background: var(--input); color: var(--text); border: 1px solid var(--border); border-radius: 7px;
+    padding: 8px 10px; font-size: 13px; font-family: inherit; }
+  input[type=text]:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47,140,255,.25); }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+  input[type=file] { color: var(--muted); }
+  input::placeholder { color: #55657f; }
+  select { max-width: 340px; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 7px 13px;
+           cursor: pointer; font-size: 13px; font-family: inherit; }
+  button:hover:not(:disabled) { border-color: #3d5383; background: #1b2846; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: var(--accent2); border-color: var(--accent2); }
+  button.danger { background: #8b1d2a; border-color: #a52637; color: #fff; }
   button:disabled { opacity: .4; cursor: not-allowed; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .bar .vsep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
+  /* tables */
+  .tablewrap { border: 1px solid var(--border); border-radius: 12px; overflow: auto; margin-top: 16px; background: var(--panel); }
   table { border-collapse: collapse; width: 100%; }
-  th, td { border-bottom: 1px solid #e3e3e3; padding: 4px 6px; text-align: left; vertical-align: top; }
-  th { background: #eef1f5; position: sticky; top: 0; }
-  tr.detail td { background: #fbfbfb; border-bottom: 2px solid #ccc; }
-  .badge { display: inline-block; padding: 1px 7px; border-radius: 9px; font-weight: bold; font-size: 11px; color: #fff; }
-  .GO { background: #1e7e34; } .ACTION_REQUIRED { background: #d98200; } .NOT_FEASIBLE { background: #c00000; }
-  .INCOMPLETE { background: #7a3db8; } .OUT_OF_SCOPE { background: #888; } .running { background: #0b65c2; }
-  .why { color: #c00000; } .act { color: #a05a00; } .miss { color: #7a3db8; } .warnl { color: #555; } .info { color: #888; }
-  .muted { color: #888; } .small { font-size: 11px; }
-  #log { max-height: 260px; overflow: auto; background: #111; color: #ddd; font-family: Consolas, monospace; font-size: 11px; padding: 6px; white-space: pre-wrap; }
-  #overlay { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; z-index: 9; }
-  #overlay .box { background: #fff; max-width: 820px; padding: 18px; border-radius: 6px; }
-  .err { color: #c00000; font-weight: bold; }
-  select { max-width: 330px; }
-  #modeBanner { margin: 10px; padding: 8px 14px; font-weight: bold; font-size: 15px; border-radius: 4px; color: #fff; }
-  #modeBanner.offline { background: #7a3db8; } #modeBanner.dry { background: #d98200; } #modeBanner.live { background: #c00000; }
+  th, td { border-bottom: 1px solid var(--border); padding: 9px 10px; text-align: left; vertical-align: top; }
+  th { background: #141f35; color: #c9d5e8; font-weight: 600; position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+  tbody tr:hover td { background: #142039; }
+  tr.detail td { background: #0d1525; border-bottom: 2px solid #2d3e63; }
+  tr.detail table th { background: #18243d; } tr.detail table td { padding: 5px 8px; }
+  .empty { text-align: center; color: var(--muted); padding: 32px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-weight: 600; font-size: 11px; color: #fff; }
+  .GO { background: #238636; } .ACTION_REQUIRED { background: #b7791f; } .NOT_FEASIBLE { background: #c93c3c; }
+  .INCOMPLETE { background: #7a4bc4; } .OUT_OF_SCOPE { background: #56627a; } .running { background: var(--accent); }
+  .why { color: var(--err); } .act { color: var(--warn); } .miss { color: #c39bff; } .warnl { color: #c6d0e0; } .info { color: var(--muted); }
+  .muted { color: var(--muted); } .small { font-size: 11.5px; } .ok { color: var(--ok); }
+  .err { color: var(--err); font-weight: 600; }
+  #console { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; height: 230px; display: flex; flex-direction: column;
+             background: #070c16; border-top: 1px solid var(--border); box-shadow: 0 -8px 22px rgba(0,0,0,.4); }
+  #console.min { height: auto !important; }
+  #console.min #log, #console.min #conGrip { display: none; }
+  #conGrip { flex: none; height: 5px; cursor: ns-resize; }
+  #conGrip:hover, #conGrip.drag { background: var(--accent); }
+  #conBar { flex: none; display: flex; align-items: center; gap: 12px; padding: 6px 22px; background: var(--panel); border-bottom: 1px solid var(--border); font-size: 12.5px; }
+  #conBar button { padding: 4px 12px; font-size: 12px; }
+  #log { flex: 1; overflow: auto; color: #c7d3e6; font-family: Consolas, "Cascadia Mono", monospace; font-size: 11.5px; padding: 10px 22px; white-space: pre-wrap; margin: 0; }
+  #overlay { position: fixed; inset: 0; background: rgba(3,7,15,.85); display: flex; align-items: center; justify-content: center; z-index: 20; }
+  #overlay .box { background: var(--panel); border: 1px solid var(--border); max-width: 820px; padding: 22px; border-radius: 14px; }
+  .eol { background: #7b3fe4; }
+  .pw-run { background: #238636; } .pw-off { background: #4a5670; } .pw-stop { background: #b7791f; }
+  .pw-trans { background: var(--accent); } .pw-unk { background: transparent; border: 1px solid var(--border); color: var(--muted); font-weight: 500; }
+  .imp-REGIONAL_2027 { background: #b7791f; } .imp-LEGACY_V1V2 { background: #c93c3c; } .imp-NOT_IMPACTED { background: #4a5670; }
+  .eff-None { background: #238636; } .eff-Low { background: #4d8f2a; } .eff-Medium { background: #b7791f; }
+  .eff-High { background: #c0392b; } .eff-Blocker { background: #7a0d0d; }
+  #vmFilters { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; margin-top: 12px; font-size: 12px; }
+  #vmFilters .grp { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  #vmFilters .gl { color: var(--muted); margin-right: 3px; }
+  .fchip { border-radius: 14px; padding: 3px 10px; font-size: 12px; }
+  .fchip .n { color: var(--muted); margin-left: 5px; font-size: 11px; }
+  .fchip.off { opacity: .45; text-decoration: line-through; background: transparent; }
+  .tgt { display: inline-block; border: 1px solid #2f4470; border-radius: 5px; padding: 0 5px; margin: 1px 3px 1px 0; background: #13213c; color: #cfe0ff; }
+  .tgt.na { text-decoration: line-through; color: #66748c; }
+  #subsBox { max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 10px 0; background: var(--input); }
+  #subsBox label { display: flex; margin: 3px 0; }
+  .kv { display: flex; flex-wrap: wrap; gap: 8px; }
+  .kv > span { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; margin: 0; }
+  #pdfBox { margin-top: 14px; padding: 12px 16px; background: #0f2440; border: 1px solid #1f4d86; border-left: 4px solid var(--accent); border-radius: 10px; }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 12px; line-height: 1.6; }
+  .logo { width: 40px; height: 40px; flex: none; }
 </style>
 </head>
 <body>
-{{ banner|safe }}
-
 <div id="overlay">
   <div class="box">
     {{ banner|safe }}
@@ -46,52 +119,125 @@
   </div>
 </div>
 
-<header><h1>vmmig - legacy Azure VM sizes &rarr; v6 / v7 (v5 fallback): assessment &amp; migration</h1></header>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#b9c9e6"/></linearGradient></defs>
+      <path fill="url(#lg)" d="M20 48h26a11 11 0 0 0 1.5-21.9A15 15 0 0 0 18.6 30 9 9 0 0 0 20 48z"/></svg>
+    <div><h1>Azure VM Modernization</h1>
+      <div class="sub">Legacy v1&ndash;v5 sizes &rarr; v6 / v7 (v5 fallback): tenant discovery, Feb-2027 price impact, assessment &amp; migration</div>
+      <div class="build" id="build">{% if build.commit %}commit <a href="{{ build.url }}" target="_blank" rel="noopener" title="{{ build.commit }} ({{ build.source }})">{{ build.short }}</a>
+        &middot; <span title="{{ build.date_iso }}">{{ build.date }}</span>{% if build.dirty %} &middot; <span style="color: var(--warn)" title="the working tree differs from this commit">+ local changes</span>{% endif %}
+        {% else %}commit unknown <span title="not a git clone nor a GitHub ZIP download">(?)</span>{% endif %}</div></div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="settings">Settings</button>
+    <button data-tab="discover">Discover<br>tenant</button>
+    <button data-tab="sheet">Discover<br>spreadsheet</button>
+    <button data-tab="vms">VMs <span class="cnt" id="vmCnt">0</span></button>
+  </nav>
+  <div class="topright">
+    <div id="hdrStatus"></div>
+    <button id="hdrReload" title="refresh the state">&#10227;<br>Reload</button>
+  </div>
+</header>
+
+<main>
 <div id="modeBanner"></div>
-<section>
-  <b>1. Settings</b><br>
-  <label>Mode <select id="mode"><option value="offline">Offline preview (file only, no Azure call)</option>
-    <option value="live">Live (Azure CLI)</option></select></label>
-  <label>Tenant ID <input id="tenant" type="text" size="38" placeholder="00000000-0000-0000-0000-000000000000"></label>
-  <button id="loginBtn">az login</button>
-  <label><input id="dryRun" type="checkbox" checked> DRY-RUN (print changes only)</label><br>
-  <label>Work folder <input id="workdir" type="text" size="30"></label>
-  <label>Snapshot RG (empty = VM RG) <input id="snapRg" type="text" size="22"></label>
-  <label>Snapshot SKU <select id="snapSku"><option>Standard_LRS</option><option>Standard_ZRS</option><option>Premium_LRS</option></select></label>
-  <label><input id="restorePoint" type="checkbox"> VM restore point too</label><br>
-  <label>Subscription name &rarr; ID mappings (optional, one per line: <i>SharedProd=xxxxxxxx-...</i>)<br>
-    <textarea id="subMap" rows="2" cols="80"></textarea></label>
-  <button id="applyBtn">Apply settings</button> <span id="setMsg"></span>
-</section>
-
-<section>
-  <b>2. Spreadsheet</b> (Target_Models... .xlsx or any file with the same columns, or a .csv of VM resource IDs)<br>
-  <input id="file" type="file" accept=".xlsx,.xlsm,.csv,.txt"> <button id="uploadBtn">Load</button>
-  <span id="fileMsg"></span>
-</section>
-
-<section>
-  <b>3. VMs</b>
-  <span id="counts" class="muted"></span><br>
-  <button id="selAll">Select all</button> <button id="selNone">Select none</button>
-  <label><input id="hideMigrated" type="checkbox" checked> hide already migrated</label>
-  | Apply target column to selection: <select id="bulkLabel"></select> <button id="bulkApply">Apply</button>
-  | <button id="assessSel" disabled>Assess selected</button>
-  <button id="migrateSel" disabled>Migrate selected (GO only)</button>
-  <a id="reportLink" href="#">Download report (CSV)</a>
-  <div id="globalMsg" class="err"></div>
-  <table>
-    <thead><tr><th></th><th>VM</th><th>Subscription / RG</th><th>Current</th><th>Peaks</th><th>Target size</th><th>Status</th><th>Actions</th></tr></thead>
-    <tbody id="rows"></tbody>
-  </table>
-</section>
-
-<section>
-  <b>4. Jobs / log</b> <span class="muted small">(full logs in the work folder)</span>
-  <div id="log"></div>
-</section>
-
 {{ banner|safe }}
+
+<section data-tab="settings">
+  <h2>Settings</h2>
+  <p class="lead">Offline preview works from the file only. Live mode calls the Azure CLI; DRY-RUN prints the changes without applying them.</p>
+  <div class="form">
+    <label>Mode <select id="mode"><option value="offline">Offline preview (file only, no Azure call)</option>
+      <option value="live">Live (Azure CLI)</option></select></label>
+    <label>Tenant ID <input id="tenant" type="text" size="38" placeholder="00000000-0000-0000-0000-000000000000"></label>
+    <button id="loginBtn">az login</button>
+    <label><input id="dryRun" type="checkbox" checked> DRY-RUN (print changes only)</label>
+  </div>
+  <div class="form">
+    <label>Work folder <input id="workdir" type="text" size="30"></label>
+    <label>Snapshot RG (empty = VM RG) <input id="snapRg" type="text" size="22"></label>
+    <label>Snapshot SKU <select id="snapSku"><option>Standard_LRS</option><option>Standard_ZRS</option><option>Premium_LRS</option></select></label>
+    <label><input id="restorePoint" type="checkbox"> VM restore point too</label>
+  </div>
+  <div class="form">
+    <label><span>Subscription name &rarr; ID mappings (optional, one per line: <i>SharedProd=xxxxxxxx-...</i>)</span>
+      <textarea id="subMap" rows="2" cols="80"></textarea></label>
+  </div>
+  <div class="sep"></div>
+  <div class="bar" style="justify-content:flex-end"><span id="setMsg"></span><button id="applyBtn" class="primary">&#9654; Apply settings</button></div>
+</section>
+
+<section data-tab="discover">
+  <h2>Discover from the tenant</h2>
+  <p class="lead">Read-only Azure Resource Graph scan, an alternative to the spreadsheet. Needs <code>az login</code> to the tenant set in Settings; works in offline and live mode. The scanned VMs are listed in the <a href="#" data-goto="vms">VMs</a> tab.</p>
+  <div class="bar"><button id="subsBtn">List subscriptions</button> <span id="subsMsg"></span></div>
+  <div id="subsBox" style="display:none"></div>
+  <div class="form" style="margin-top:12px">
+    <label><input id="discSkus" type="checkbox"> check target SKU availability per region (slower: ~1 min / region)</label>
+    <label><input id="discOnlyImp" type="checkbox" checked> only VMs to modernize (price impact or end of life)</label>
+  </div>
+  <div class="sep"></div>
+  <div class="bar" style="justify-content:flex-end"><span id="discMsg"></span><button id="discBtn" class="primary" disabled>&#9654; Scan selected subscriptions</button></div>
+  <div id="discSummary" class="kv small" style="margin-top:14px"></div>
+  <div id="discTools" style="display:none; margin-top:14px">
+    <div class="bar">
+      <button id="discLoad" title="replace the VM table with the VMs of the last scan">Reload scan results into the VM table</button>
+      <a id="discCsv" href="#">Download discovery (CSV)</a>
+    </div>
+    <div class="foot" id="discSource"></div>
+  </div>
+</section>
+
+<section data-tab="sheet">
+  <h2>Discover spreadsheet</h2>
+  <p class="lead">Target_Models... .xlsx or any file with the same columns, or a .csv of VM resource IDs.</p>
+  <div class="bar"><input id="file" type="file" accept=".xlsx,.xlsm,.csv,.txt"> <button id="uploadBtn" class="primary">&#9654; Load</button>
+  <span id="fileMsg"></span></div>
+</section>
+
+<section data-tab="vms">
+  <div class="bar" style="justify-content:space-between">
+    <div><h2 style="display:inline">VMs</h2> <span id="counts" class="muted" style="margin-left:8px"></span></div>
+    <a class="small" href="https://learn.microsoft.com/azure/virtual-machines/sizes/lifecycle/retirements-and-capacity-restrictions" target="_blank" rel="noopener">Azure VM size retirement (end of life) dates - Microsoft Learn</a>
+  </div>
+  <div class="sep" style="margin:12px 0"></div>
+  <div class="bar">
+    <button id="selAll">Select all</button> <button id="selNone">Select none</button>
+    <label><input id="hideMigrated" type="checkbox" checked> hide already migrated</label>
+    <span id="discExpandBox" style="display:none"><button id="discExpand">Expand all</button> <button id="discCollapse">Collapse all</button></span>
+    <span class="vsep"></span>
+    <span class="muted">Apply target column to selection</span> <select id="bulkLabel"></select> <button id="bulkApply">Apply</button>
+    <span class="vsep"></span>
+    <button id="assessSel" class="primary" disabled>Assess selected</button>
+    <button id="migrateSel" class="danger" disabled>Migrate selected (GO only)</button>
+    <a id="reportLink" href="#" style="margin-left:auto">Download report (CSV)</a>
+  </div>
+  <div id="vmFilters" title="Click a chip to show / hide the VMs of that category (double-click: show only that one)"></div>
+  <div id="globalMsg" class="err"></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th></th><th>VM</th><th>Subscription / RG</th><th>Region</th><th>Current</th><th>Price impact (Feb 2027) / end of life</th><th>Peaks</th><th>Target size</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <div id="pdfBox" style="display:none">
+    <b>Assessment complete?</b> <a id="pdfLink" href="#" style="font-weight:bold">&#128196; Export the assessment report (PDF, with charts)</a>
+    <span class="small muted">- verdicts, migration paths, capacity, findings, per-VM details and the tenant discovery (if run)</span>
+  </div>
+</section>
+{{ banner|safe }}
+</main>
+
+<aside id="console">
+  <div id="conGrip" title="drag to resize the console"></div>
+  <div id="conBar">
+    <b>&gt;_ Console</b><span class="muted">Jobs / log, newest first. Full logs are in the work folder.</span>
+    <span id="conSum" class="small"></span>
+    <button id="conToggle" style="margin-left:auto" title="hide / show the console">&#9662; Hide</button>
+  </div>
+  <div id="log">No job yet.</div>
+</aside>
 
 <script>
 const TOKEN = "{{ token }}";
@@ -122,7 +268,7 @@ $("applyBtn").onclick = async () => {
   const r = await api("/api/settings", {json: {mode: $("mode").value, tenant: $("tenant").value, dry_run: $("dryRun").checked,
     workdir: $("workdir").value, snapshot_rg: $("snapRg").value, snapshot_sku: $("snapSku").value,
     restore_point: $("restorePoint").checked, sub_map: $("subMap").value}});
-  $("setMsg").innerHTML = r.ok ? `<span style="color:green">Applied${r.account && r.account.user ? " - signed in as " + esc(r.account.user) : ""}.</span>`
+  $("setMsg").innerHTML = r.ok ? `<span class="ok">Applied${r.account && r.account.user ? " - signed in as " + esc(r.account.user) : ""}.</span>`
                                : `<span class="err">${esc(r.error)}</span>`;
   refresh();
 };
@@ -135,7 +281,8 @@ $("uploadBtn").onclick = async () => {
   const fd = new FormData(); fd.append("file", f);
   const r = await api("/api/upload", {method: "POST", body: fd});
   $("fileMsg").innerHTML = r.ok ? `${r.count} VMs loaded` : `<span class="err">${esc(r.error)}</span>`;
-  for (const k in chosen) delete chosen[k]; selected.clear(); refresh();
+  for (const k in chosen) delete chosen[k]; selected.clear(); await refresh();
+  if (r.ok) showTab("vms");
 };
 $("reportLink").onclick = async e => {
   e.preventDefault();
@@ -143,8 +290,76 @@ $("reportLink").onclick = async e => {
   const b = await r.blob(); const a = document.createElement("a");
   a.href = URL.createObjectURL(b); a.download = "vmmig_assessment.csv"; a.click();
 };
+$("pdfLink").onclick = async e => {
+  e.preventDefault();
+  const l = $("pdfLink"), txt = l.innerHTML; l.innerHTML = "Building PDF...";
+  try {
+    const r = await fetch("/api/report.pdf", {headers: {"X-VMMIG-Token": TOKEN}});
+    if (!r.ok) { const j = await r.json().catch(() => ({})); $("globalMsg").textContent = j.error || ("PDF export failed: " + r.status); return; }
+    const b = await r.blob(); const a = document.createElement("a");
+    a.href = URL.createObjectURL(b); a.download = "vmmig_assessment.pdf"; a.click();
+  } finally { l.innerHTML = txt; }
+};
 
-function visibleRows() { return STATE.rows.filter(r => !($("hideMigrated").checked && r.note)); }
+// ---- VM table filters: a VM is shown when, in every group, at least one of its values is not hidden
+const FGROUPS = [["impact", "Show"], ["region", "Region"], ["power", "State"], ["status", "Assessment"]];
+const IMPACT_LABEL = {regional: "&#8364; regional increase", legacy: "&#8364; legacy v1/v2", eol: "end of life known",
+  none: "not impacted", unknown: "impact unknown"};
+let HIDE = {};
+try { const h = JSON.parse(localStorage.getItem("vmmigVmFilters") || "{}"); FGROUPS.forEach(([g]) => HIDE[g] = new Set(h[g] || [])); }
+catch (e) { FGROUPS.forEach(([g]) => HIDE[g] = new Set()); }
+function saveFilters() {
+  const o = {}; FGROUPS.forEach(([g]) => o[g] = [...HIDE[g]]);
+  try { localStorage.setItem("vmmigVmFilters", JSON.stringify(o)); } catch (e) {}
+}
+function facets(r) {
+  const a = r.assessment, dr = discRow(r);
+  const pi = (a && a.price_impact) || r.price_impact, eol = (a && a.end_of_life) ? a.end_of_life.current : r.eol;
+  const codes = (pi && pi.codes) || [], imp = [];
+  if (codes.includes("REGIONAL_2027")) imp.push("regional");
+  if (codes.includes("LEGACY_V1V2")) imp.push("legacy");
+  if (eol && eol.date) imp.push("eol");
+  if (!imp.length) imp.push(pi ? "none" : "unknown");
+  const pw = String((a && a.power_state) || r.power || (dr && dr.power) || "unknown").toLowerCase().replace("powerstate/", "");
+  return {impact: imp, region: [String((dr && dr.location) || r.location || "unknown").toLowerCase()], power: [pw],
+          status: [a && a.status ? a.status : "not assessed"]};
+}
+function passFilters(r) { const f = facets(r); return FGROUPS.every(([g]) => f[g].some(v => !HIDE[g].has(v))); }
+function filterLabel(g, v) {
+  if (g === "impact") return IMPACT_LABEL[v] || esc(v);
+  if (g === "power") return esc((POWER[v] || [v === "unknown" ? "state unknown" : v])[0]);
+  if (g === "status") return esc(v.replace(/_/g, " ").toLowerCase());
+  return esc(v);
+}
+function renderFilters() {
+  const box = $("vmFilters");
+  if (!STATE.rows.length) { box.innerHTML = ""; return; }
+  const cnt = {}; FGROUPS.forEach(([g]) => cnt[g] = new Map());
+  STATE.rows.forEach(r => { const f = facets(r); FGROUPS.forEach(([g]) => f[g].forEach(v => cnt[g].set(v, (cnt[g].get(v) || 0) + 1))); });
+  const order = {impact: Object.keys(IMPACT_LABEL)};
+  let html = FGROUPS.map(([g, title]) => {
+    const vals = [...cnt[g].entries()].sort((x, y) => order[g] ? order[g].indexOf(x[0]) - order[g].indexOf(y[0]) : y[1] - x[1] || x[0].localeCompare(y[0]));
+    return `<span class="grp"><span class="gl">${title}</span>` + vals.map(([v, n]) =>
+      `<button class="fchip${HIDE[g].has(v) ? " off" : ""}" data-fg="${g}" data-fv="${esc(v)}">${filterLabel(g, v)}<span class="n">${n}</span></button>`).join("") + "</span>";
+  }).join("");
+  if (FGROUPS.some(([g]) => HIDE[g].size)) html += `<button class="fchip" data-freset="1" title="show every VM again">&#10227; show all</button>`;
+  box.innerHTML = html;
+}
+let fclickTimer = null;
+$("vmFilters").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.freset) { FGROUPS.forEach(([g]) => HIDE[g].clear()); saveFilters(); render(); return; }
+  clearTimeout(fclickTimer);
+  fclickTimer = setTimeout(() => { const s = HIDE[b.dataset.fg], v = b.dataset.fv;
+    s.has(v) ? s.delete(v) : s.add(v); saveFilters(); render(); }, 220);
+});
+$("vmFilters").addEventListener("dblclick", e => {
+  const b = e.target.closest("button[data-fg]"); if (!b) return;
+  clearTimeout(fclickTimer);
+  const g = b.dataset.fg, f = new Set(); STATE.rows.forEach(r => facets(r)[g].forEach(v => f.add(v)));
+  HIDE[g] = new Set([...f].filter(v => v !== b.dataset.fv)); saveFilters(); render();
+});
+function visibleRows() { return STATE.rows.filter(r => !($("hideMigrated").checked && r.note) && passFilters(r)); }
 $("hideMigrated").onchange = render;
 $("selAll").onclick = () => { visibleRows().forEach(r => selected.add(r.key)); render(); };
 $("selNone").onclick = () => { selected.clear(); render(); };
@@ -203,8 +418,34 @@ function items(a) {
   return out.join("");
 }
 
+function priceBadges(p) {
+  if (!p) return "";
+  const b = p.codes.map(c => `<span class="badge imp-${esc(c)}" title="${esc(p.summary)}">${c === "REGIONAL_2027" ? "&#8364; +" + (p.regional_pct ?? "") + "% region" : c === "LEGACY_V1V2" ? "&#8364; legacy v1/v2" : "&#8364; not impacted"}</span>`).join(" ");
+  const t = (p.target_codes || []).includes("REGIONAL_2027") ? ` <span class="small muted" title="${esc(p.summary)}">target +${p.target_regional_pct}%</span>` : "";
+  return `<div style="margin-top:3px">${b}${t}</div>`;
+}
+
+function eolBadge(e, prefix) {
+  if (!e || !e.date) return "";
+  return ` <a class="badge eol" style="text-decoration:none" href="${esc(e.url || EOL_URL)}" target="_blank" rel="noopener" title="${esc(e.summary)}">${prefix || ""}${e.status === "Retired" ? "retired" : "EOL"} ${esc(e.date)}</a>`;
+}
+const POWER = {running: ["Running", "pw-run", "the VM is running (billed)"],
+  deallocated: ["Deallocated", "pw-off", "stopped and deallocated: compute not billed; in-guest checks need it running"],
+  stopped: ["Stopped", "pw-stop", "stopped from the OS but still allocated: compute is STILL billed - deallocate it from Azure"],
+  starting: ["Starting", "pw-trans", "transitional state"], stopping: ["Stopping", "pw-trans", "transitional state"],
+  deallocating: ["Deallocating", "pw-trans", "transitional state"]};
+function powerBadge(p) {
+  const k = String(p || "").toLowerCase().replace("powerstate/", "");
+  const [label, cls, tip] = POWER[k] || [k && k !== "unknown" ? k : "state unknown", "pw-unk",
+    "power state not known yet: discover the tenant or assess the VM in live mode"];
+  return `<span class="badge ${cls}" title="${esc(tip)}">${esc(label)}</span>`;
+}
+const EOL_URL = "https://learn.microsoft.com/azure/virtual-machines/sizes/lifecycle/retirements-and-capacity-restrictions";
+
 function render() {
+  renderFilters();
   const tb = $("rows"); const rows = visibleRows(); let html = "";
+  $("pdfBox").style.display = STATE.rows.some(r => r.assessment && r.assessment.status) ? "" : "none";
   for (const r of rows) {
     const a = r.assessment, run = r.run, t = chosen[r.key] || "";
     const opts = [`<option value="">-- select target --</option>`].concat(r.candidates.map(c =>
@@ -214,32 +455,40 @@ function render() {
     const fresh = a && a.target === t;
     const status = r.busy ? `<span class="badge running">RUNNING</span>` :
       (a ? `<span class="badge ${a.status}">${a.status}</span>${fresh ? "" : ' <span class="small muted">(for ' + esc((a.target||"").replace("Standard_","")) + ")</span>"}${a.provisional ? ' <span class="small muted">provisional</span>' : ""}` : "");
+    const pi = (a && a.price_impact) || r.price_impact, eolCur = (a && a.end_of_life) ? a.end_of_life.current : r.eol;
+    const price = pi ? `${priceBadges(pi)}<div class="small muted">${esc(pi.summary)}</div>` : '<span class="muted">-</span>';
+    const eol = eolBadge(eolCur) + (a && a.end_of_life ? eolBadge(a.end_of_life.target, "target ") : "");
+    const dr = discRow(r), open = dr && discOpen.has(dr.id);
     const canMig = fresh && a.status === "GO" && !r.busy && $("mode").value === "live";
     const canRb = run && !r.busy && (run.done || []).length > 0;
     html += `<tr><td><input type="checkbox" data-sel="${r.key}" ${selected.has(r.key) ? "checked" : ""}></td>
-      <td><b>${esc(r.name)}</b><div class="small muted">${esc(r.app)}</div>${r.note ? `<div class="small act">${esc(r.note)}</div>` : ""}</td>
-      <td>${esc(r.subscription)}<div class="small muted">${esc(r.resource_group)}</div></td>
+      <td>${dr ? `<a href="#" data-dtoggle="${esc(dr.id)}" title="NICs, disks and proposed targets">${open ? "&#9662;" : "&#9656;"} <b>${esc(r.name)}</b></a>` : `<b>${esc(r.name)}</b>`}<div class="small muted">${esc(r.app)}</div>
+        <div class="small">${powerBadge((a && a.power_state) || r.power || (dr && dr.power))}${dr && dr.zone ? ' <span class="muted">zone ' + esc(dr.zone) + "</span>" : ""}${dr && dr.avset ? ' <span class="muted">avset ' + esc(dr.avset) + "</span>" : ""}</div>${r.note ? `<div class="small act">${esc(r.note)}</div>` : ""}</td>
+      <td>${esc(dr ? dr.subscription : r.subscription)}<div class="small muted">${esc(r.resource_group)}</div></td>
+      <td>${esc((dr && dr.location) || r.location || "-")}</td>
       <td>${esc(r.size)}<div class="small muted">${esc(r.size_desc)}</div>${(() => { const live = ((a && a.current_size) || "").replace("Standard_", "");
           return live && live.toLowerCase() !== String(r.size || "").replace("Standard_", "").toLowerCase()
-            ? `<div class="small act">Azure now: <b>${esc(live)}</b></div>` : ""; })()}</td>
+            ? `<div class="small act">Azure now: <b>${esc(live)}</b></div>` : ""; })()}${dr ? discCurrent(dr) : ""}</td>
+      <td style="max-width:260px">${price}${eol ? `<div style="margin-top:3px">${eol}</div>` : ""}</td>
       <td class="small">CPU ${r.cpu_peak ?? "-"}%<br>Mem ${r.mem_peak ?? "-"}%</td>
       <td><select data-tgt="${r.key}">${opts.join("")}</select></td>
       <td>${status}${run ? `<div class="small">migration: <b>${esc(run.status)}</b></div>` : ""}</td>
       <td><button data-assess="${r.key}" ${t && !r.busy ? "" : "disabled"} title="${t ? "" : "select a target size first"}">Assess</button>
           <button data-migrate="${r.key}" ${canMig ? "" : "disabled"} title="enabled after a GO assessment for this target (live mode)">Migrate</button>
           <button data-rollback="${r.key}" ${canRb ? "" : "disabled"}>Rollback</button></td></tr>`;
-    if (a || run) {
-      let d = a ? items(a) : "";
+    if (a || run || open) {
+      let d = open ? discDetail(dr) : "";
+      if (a) d += items(a);
       if (a && a.alternative) d += `<div style="margin-top:4px"><b>Suggested doable alternative:</b> ${esc(a.alternative.replace("Standard_", ""))} - ${esc(a.alternative_reason)}
            <button data-usealt="${r.key}" data-size="${esc(a.alternative)}">Use ${esc(a.alternative.replace("Standard_", ""))}</button></div>`;
       if (a && a.plan && a.plan.length && ["GO", "ACTION_REQUIRED"].includes(a.status))
         d += `<div class="small muted">Plan (${esc(a.path)}): ${a.plan.map(p => esc(p.id)).join(" &rarr; ")}</div>`;
       if (run) d += `<div class="small">Run: ${esc(run.status)} ${run.error ? '<span class="why">' + esc(run.error) + "</span>" : ""} ${esc(run.rollback_hint || "")}<br>Folder: ${esc(run.dir || "")}</div>`;
-      html += `<tr class="detail"><td></td><td colspan="7">${d}</td></tr>`;
+      html += `<tr class="detail"><td></td><td colspan="9">${d}</td></tr>`;
     }
   }
-  tb.innerHTML = html;
-  $("counts").textContent = `${rows.length} shown / ${STATE.rows.length} loaded - ${selected.size} selected`;
+  tb.innerHTML = html || `<tr><td colspan="10" class="empty">${STATE.rows.length ? "All VMs are hidden by the filter." : 'Discover the tenant (<a href="#" data-goto="discover">Discover tenant</a>) or load a <a href="#" data-goto="sheet">spreadsheet</a>&hellip;'}</td></tr>`;
+  $("counts").textContent = `${rows.length} shown / ${STATE.rows.length} loaded - ${selected.size} selected` + (rows.length < STATE.rows.length ? " (filtered)" : "");
   const sel = [...selected];
   $("assessSel").disabled = !sel.some(k => chosen[k]);
   $("migrateSel").disabled = !(goKeys(sel).length && $("mode").value === "live");
@@ -265,18 +514,171 @@ $("rows").addEventListener("click", e => {
   if (b.dataset.usealt) { chosen[b.dataset.usealt] = b.dataset.size; render(); assess([b.dataset.usealt]); }
 });
 
-async function refresh() {
-  const s = await api("/api/state");
-  if (!s.rows) return;
-  $("overlay").style.display = s.acknowledged ? "none" : "flex";
-  STATE = s;
-  const mb = $("modeBanner"), st = s.settings || {};
+
+// ------------------------------------------------------------------ tabs / header
+function showTab(t) {
+  document.querySelectorAll("section[data-tab]").forEach(x => x.classList.toggle("shown", x.dataset.tab === t));
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  try { localStorage.setItem("vmmigTab", t); } catch (e) {}
+}
+$("tabs").onclick = e => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); };
+document.addEventListener("click", e => { const a = e.target.closest("[data-goto]"); if (a) { e.preventDefault(); showTab(a.dataset.goto); } });
+const TABS = [...document.querySelectorAll("#tabs button")].map(b => b.dataset.tab);
+showTab([location.hash.slice(1), (() => { try { return localStorage.getItem("vmmigTab"); } catch (e) { return null; } })()].find(t => TABS.includes(t)) || "settings");
+window.addEventListener("hashchange", () => TABS.includes(location.hash.slice(1)) ? showTab(location.hash.slice(1)) : location.hash === "#log" && conSet(false));
+$("hdrReload").onclick = () => { refresh(); pollDiscovery(); };
+
+// ------------------------------------------------------------------ console (docked at the bottom, visible from every tab)
+const CON = $("console");
+function conSave() { try { localStorage.setItem("vmmigConsole", JSON.stringify({min: CON.classList.contains("min"), h: CON.style.height})); } catch (e) {} }
+function conLayout() {
+  document.body.style.paddingBottom = (CON.offsetHeight + 12) + "px";
+  $("conToggle").innerHTML = CON.classList.contains("min") ? "&#9652; Show" : "&#9662; Hide";
+}
+function conSet(min, h) {
+  CON.classList.toggle("min", min);
+  if (h) CON.style.height = h;
+  conLayout(); conSave();
+}
+(() => { let c = {}; try { c = JSON.parse(localStorage.getItem("vmmigConsole") || "{}"); } catch (e) {}
+         conSet(location.hash === "#log" ? false : !!c.min, c.h); })();
+$("conToggle").onclick = () => conSet(!CON.classList.contains("min"));
+$("conGrip").onmousedown = e => {
+  e.preventDefault(); $("conGrip").classList.add("drag");
+  const move = ev => { CON.style.height = Math.round(Math.min(Math.max(window.innerHeight - ev.clientY, 90), window.innerHeight * 0.8)) + "px"; conLayout(); };
+  const up = () => { $("conGrip").classList.remove("drag"); document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); conSave(); };
+  document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+};
+window.addEventListener("resize", conLayout);
+function renderConsole(jobs) {
+  $("log").textContent = jobs.length ? jobs.map(x => `[${x.started}] ${x.kind} ${x.vm || ""}: ${x.status}` +
+     (x.result ? " " + JSON.stringify(x.result) : "") + (x.log.length ? "\n    " + x.log.slice(-8).join("\n    ") : "")).join("\n") : "No job yet.";
+  const n = st => jobs.filter(x => x.status === st).length;
+  $("conSum").innerHTML = jobs.length ? [n("running") && `<span class="badge running">${n("running")} running</span>`,
+    n("done") && `<span class="ok">${n("done")} done</span>`, n("error") && `<span class="err">${n("error")} error</span>`]
+    .filter(Boolean).join(" &middot; ") : "";
+}
+function headerStatus(s) {
+  const st = s.settings || {}, mb = $("modeBanner");
   if (st.mode !== "live") { mb.className = "offline";
     mb.textContent = "Current mode: OFFLINE PREVIEW - spreadsheet only, no Azure call. Assess results are provisional and Migrate is disabled. Select 'Live' in Settings."; }
   else if (st.dry_run) { mb.className = "dry";
     mb.textContent = "Current mode: LIVE - DRY-RUN - Azure is read, but no change is made (commands are only logged). Untick DRY-RUN in Settings to migrate for real."; }
   else { mb.className = "live";
     mb.textContent = "Current mode: LIVE - CHANGES ARE APPLIED TO AZURE (tenant " + (st.tenant || "?") + ")."; }
+  $("hdrStatus").innerHTML = `Mode: <b>${st.mode === "live" ? "Live (Azure CLI)" : "Offline preview"}</b>${st.dry_run ? " &middot; DRY-RUN" : ' &middot; <span class="err">LIVE CHANGES</span>'}<br>` +
+    `<span class="muted">${st.tenant ? "tenant " + esc(st.tenant) : "default az login tenant"}${s.filename ? " &middot; " + esc(s.filename) : ""}</span>`;
+  $("vmCnt").textContent = (s.rows || []).length;
+}
+
+// ------------------------------------------------------------------ 2a. tenant discovery
+let DISC = null, discAutoLoad = false; const discOpen = new Set();
+$("subsBtn").onclick = async () => {
+  $("subsMsg").textContent = "loading..."; $("subsBtn").disabled = true;
+  const r = await api("/api/subscriptions"); $("subsBtn").disabled = false;
+  if (!r.ok) { $("subsMsg").innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
+  $("subsMsg").innerHTML = `${r.subscriptions.length} subscription(s)` + (r.tenant ? ` in tenant ${esc(r.tenant)}` : " (all tenants of the az login)") +
+    ` &nbsp;<a href="#" id="subsAll">all</a> / <a href="#" id="subsNone">none</a>`;
+  $("subsBox").style.display = "";
+  $("subsBox").innerHTML = r.subscriptions.map(s => `<label style="display:block"><input type="checkbox" class="subChk" value="${esc(s.id)}"
+    ${s.state === "Enabled" ? "checked" : "disabled"}> ${esc(s.name)} <span class="muted small">${esc(s.id)}${s.state !== "Enabled" ? " - " + esc(s.state) : ""}${s.default ? " (default)" : ""}</span></label>`).join("");
+  const set = v => e => { e.preventDefault(); document.querySelectorAll(".subChk:not(:disabled)").forEach(c => c.checked = v); };
+  $("subsAll").onclick = set(true); $("subsNone").onclick = set(false);
+  $("discBtn").disabled = false;
+};
+$("discBtn").onclick = async () => {
+  const subs = [...document.querySelectorAll(".subChk:checked")].map(c => c.value);
+  const r = await api("/api/discover", {json: {subscriptions: subs, check_skus: $("discSkus").checked}});
+  $("discMsg").innerHTML = r.ok ? "scanning..." : `<span class="err">${esc(r.error)}</span>`;
+  if (r.ok) { discAutoLoad = true; pollDiscovery(); }
+};
+async function pollDiscovery() {
+  const r = await api("/api/discovery"); const d = r.discovery;
+  clearTimeout(pollDiscovery.t);
+  if (!d) return;
+  if (d.status === "running") {
+    $("discBtn").disabled = true;
+    $("discMsg").innerHTML = `<span class="badge running">SCANNING</span> <span class="small muted">${esc((d.log || []).slice(-1)[0] || "")}</span>`;
+    pollDiscovery.t = setTimeout(pollDiscovery, 2000); return;
+  }
+  $("discBtn").disabled = !document.querySelector(".subChk");
+  if (d.status === "error") { $("discMsg").innerHTML = `<span class="err">Scan failed: ${esc((d.log || []).filter(l => l.startsWith("ERROR")).slice(-1)[0] || "see log")}</span>`; return; }
+  if (d.result && (!DISC || DISC._started !== d.started)) {
+    DISC = d.result; DISC._started = d.started; DISC.byId = Object.fromEntries(DISC.rows.map(x => [x.id.toLowerCase(), x]));
+    $("discMsg").textContent = `scan of ${d.subscriptions.length} subscription(s) started ${d.started}`; renderDiscovery();
+    if (discAutoLoad) { discAutoLoad = false; await discLoad(false); }
+  }
+}
+function effBadge(e) { return `<span class="badge eff-${esc(e)}">${esc(e)}</span>`; }
+function discRow(r) {
+  return DISC && r.resource_id ? DISC.byId[r.resource_id.toLowerCase()] : null;
+}
+function discCurrent(r) {
+  const tg = r.targets.map(c => `<span class="tgt${c.available === false ? " na" : ""}" title="${esc(c.label + (c.desc ? " - " + c.desc : "") + (c.restriction ? " - " + c.restriction : ""))}">${esc(c.short)}</span>`).join("");
+  return `<div class="small muted">${esc(r.series || "")} - ${esc(r.os_type || "")} ${esc(r.os)} - ${esc(r.hyperv_gen)} / ${esc(r.controller)}${r.security_type !== "Standard" ? " / " + esc(r.security_type) : ""}</div>
+    <div class="small">${r.nics.length} NIC(s), ${r.disks.length} disk(s) ${effBadge(r.disk_effort)}</div>${tg ? `<div class="small">proposed: ${tg}</div>` : r.targets_note ? `<div class="small act" title="${esc(r.targets_note)}">no automatic proposal - see details</div>` : ""}`;
+}
+function discDetail(r) {
+  const nics = r.nics.map(n => `<li><b>${esc(n.name)}</b>${n.accel ? " - Accelerated Networking" : n.accel === false ? " - no AccelNet" : ""}${n.nsg ? " - NSG " + esc(n.nsg) : ""}<br>` +
+    n.ips.map(ip => `<span class="small">${esc(ip.name)}: ${esc(ip.private_ip)} (${esc(ip.allocation)}) ${esc(ip.subnet)}${ip.public_ip ? " - public " + esc(ip.public_ip) : ""}${ip.primary ? " - primary" : ""}</span>`).join("<br>") + "</li>").join("");
+  const disks = `<table><tr><th>Role</th><th>Name</th><th>Type</th><th>Size</th><th>Perf</th><th>Caching</th><th>Gen / controllers</th><th>Effort</th><th>Why</th></tr>` +
+    r.disks.map(d => `<tr><td>${esc(d.role)}${d.lun == null ? "" : " lun " + esc(d.lun)}</td><td>${esc(d.name)}</td><td>${esc(d.type)}${d.tier ? " " + esc(d.tier) : ""}</td>
+      <td>${esc(d.size_gb ?? "?")} GiB</td><td class="small">${d.iops ? esc(d.iops) + " IOPS / " + esc(d.mbps) + " MB/s" : ""}</td><td>${esc(d.caching || "")}</td>
+      <td class="small">${esc(d.hyperv_gen || "")} ${esc(d.controllers || "")}${d.max_shares > 1 ? " - shared x" + esc(d.max_shares) : ""}${d.ade ? " - ADE" : ""}</td>
+      <td>${effBadge(d.effort)}</td><td class="small">${d.reasons.map(esc).join("<br>")}</td></tr>`).join("") + "</table>";
+  const tgl = r.targets.map(c => `<li>${esc(c.short)} - ${esc(c.label)}${c.desc ? " <span class='muted'>(" + esc(c.desc) + ")</span>" : ""}${c.available === false ? " <span class='err'>not available: " + esc(c.restriction || "") + "</span>" : c.available ? " <span class='ok'>available</span>" : ""}</li>`).join("");
+  return `<div style="margin-bottom:6px"><b>Price impact:</b> <span class="small">${esc(r.impact.summary)}</span>${r.eol ? `<br><b>End of life:</b> <span class="small">${esc(r.eol.summary)}</span>` : ""}
+    <br><b>Power state:</b> ${powerBadge(r.power)}
+    <br><b>Proposed targets</b>${r.modernize && !r.impacted ? ' <span class="small muted">(end of life announced: modernize before it)</span>' : ""}<ul class="small">${tgl || `<li>${r.targets_note ? `<span class="act">${esc(r.targets_note)}</span>` : "-"}</li>`}</ul><b>NICs</b><ul>${nics || "<li>-</li>"}</ul><b>Disks</b>${disks}</div>`;
+}
+function renderDiscovery() {
+  if (!DISC) return;
+  const s = DISC.summary;
+  const kv = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)}: ${v}`).join(", ") || "-";
+  $("discSummary").innerHTML = `<span><b>${s.vms}</b> VM(s)</span><span><b>${s.modernize ?? s.impacted}</b> to modernize</span><span><b>${s.impacted}</b> price impacted</span>` +
+    `<span>end of life announced: <b>${s.eol ?? 0}</b>${s.eol_only ? ` (${s.eol_only} without price impact)` : ""}</span>` +
+    `<span>power state: ${Object.entries(s.by_power || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => powerBadge(k) + " " + v).join(" &nbsp;") || "-"}</span><br>` +
+    `<span>regional +% (7 regions): <b>${s.regional}</b></span><span>legacy v1/v2: <b>${s.legacy}</b></span><span>both: <b>${s.both}</b></span><br>` +
+    `<span>to modernize by region: ${kv(s.by_region)}</span><span>by series: ${kv(s.by_series)}</span><br>` +
+    `<span>VMs to modernize by max disk effort: ${Object.entries(s.disk_effort).map(([k, v]) => effBadge(k) + " " + v).join(" &nbsp;")}</span>` +
+    (DISC.sku_checked ? "" : ` <span class="muted">(target availability not checked)</span>`);
+  $("discTools").style.display = "";
+  $("discSource").innerHTML = `Rules: regional increase from 2027-02-01 in ${Object.entries(DISC.regions_2027).map(([k, v]) => esc(k) + " +" + v + "%").join(", ")}; ` +
+    `excluded series (no regional increase): ${Object.entries(DISC.excluded_2027).map(([g, l]) => esc(g) + ": " + [].concat(l).map(esc).join(", ")).join("; ")}. Excluded v1/v2 series get the separate legacy v1/v2 price update instead. ` +
+    `Source: <a href="${esc(DISC.source)}" target="_blank" rel="noopener">${esc(DISC.source)}</a>. Disk effort is rated for a v6/v7 (Gen2 + NVMe) target; v5 / Bsv2 fallbacks keep the disks unchanged. ` +
+    `End-of-life dates (shown only when announced): <a href="${esc(DISC.eol_source || EOL_URL)}" target="_blank" rel="noopener">Microsoft Learn - VM size retirements</a>.`;
+  $("discExpandBox").style.display = "";
+  render();
+}
+$("discExpand").onclick = () => { STATE.rows.forEach(r => { const d = discRow(r); if (d) discOpen.add(d.id); }); render(); };
+$("discCollapse").onclick = () => { discOpen.clear(); render(); };
+$("rows").addEventListener("click", e => {
+  const a = e.target.closest("[data-dtoggle]");
+  if (a) { e.preventDefault(); const id = a.dataset.dtoggle; discOpen.has(id) ? discOpen.delete(id) : discOpen.add(id); render(); }
+});
+async function discLoad(ask) {
+  if (ask && STATE.rows.length && !confirm("Replace the VMs currently in the VM table with the scanned VMs?")) return;
+  const r = await api("/api/discovery/load", {json: {only_impacted: $("discOnlyImp").checked}});
+  $("discMsg").innerHTML = r.ok ? `${r.count} VM(s) listed in the <a href="#" data-goto="vms">VMs</a> tab` : `<span class="err">${esc(r.error)}</span>`;
+  for (const k in chosen) delete chosen[k]; selected.clear(); await refresh();
+  if (r.ok) showTab("vms");
+}
+$("discLoad").onclick = () => discLoad(true);
+$("discOnlyImp").onchange = () => DISC && discLoad(true);
+$("discCsv").onclick = async e => {
+  e.preventDefault();
+  const r = await fetch("/api/discovery.csv" + ($("discOnlyImp").checked ? "?impacted=1" : ""), {headers: {"X-VMMIG-Token": TOKEN}});
+  if (!r.ok) return;
+  const b = await r.blob(); const a = document.createElement("a");
+  a.href = URL.createObjectURL(b); a.download = "vmmig_discovery.csv"; a.click();
+};
+pollDiscovery();
+
+async function refresh() {
+  const s = await api("/api/state");
+  if (!s.rows) return;
+  $("overlay").style.display = s.acknowledged ? "none" : "flex";
+  STATE = s; headerStatus(s);
   if (!refresh.init) {
     refresh.init = true;
     $("mode").value = s.settings.mode; $("tenant").value = s.settings.tenant; $("dryRun").checked = s.settings.dry_run;
@@ -287,8 +689,7 @@ async function refresh() {
   const ae = document.activeElement;
   if (!(ae && ae.tagName === "SELECT" && ae.dataset.tgt)) render();
   const j = await api("/api/jobs");
-  $("log").textContent = (j.jobs || []).map(x => `[${x.started}] ${x.kind} ${x.vm || ""}: ${x.status}` +
-     (x.result ? " " + JSON.stringify(x.result) : "") + (x.log.length ? "\n    " + x.log.slice(-8).join("\n    ") : "")).join("\n");
+  renderConsole(j.jobs || []);
   const running = s.rows.some(r => r.busy);
   clearTimeout(refresh.t); refresh.t = setTimeout(refresh, running ? 2500 : 8000);
 }

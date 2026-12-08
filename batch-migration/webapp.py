@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from flask import Flask, abort, jsonify, render_template, request  # noqa: E402
 
-from vmmig import rules, sizes, spreadsheet, warning  # noqa: E402
+from vmmig import discover, rules, sizes, spreadsheet, version, warning  # noqa: E402
 from vmmig.azcli import Az  # noqa: E402
 from vmmig.service import Context  # noqa: E402
 
@@ -43,6 +43,7 @@ class State:
         self.settings = {"mode": "offline", "tenant": "", "dry_run": True, "workdir": "vmmig-runs",
                          "snapshot_rg": "", "snapshot_sku": "Standard_LRS", "restore_point": False, "sub_map": ""}
         self.ctx = None
+        self.discovery = None  # {"job", "status", "subscriptions", "result"} of the last tenant scan
         self.pool_assess = ThreadPoolExecutor(max_workers=4, thread_name_prefix="assess")
         self.pool_migrate = ThreadPoolExecutor(max_workers=2, thread_name_prefix="migrate")
 
@@ -136,16 +137,18 @@ def create_app(state: State | None = None, token: str | None = None) -> Flask:
             cands.append({"size": c["size"], "short": sizes.short(c["size"]), "labels": c["labels"],
                           "desc": f"{s.vcpu} vCPU / {s.mem_gb:g} GiB / temp {s.temp_gb or 0} GiB / {sizes.generation_label(c['size'])}" if s else ""})
         return {**{x: r.get(x) for x in ("key", "name", "subscription", "resource_group", "app", "cpu_peak", "mem_peak",
-                                         "migration_status", "temp_disk", "location", "note")},
+                                         "migration_status", "temp_disk", "location", "resource_id", "note", "power")},
                 "size": sizes.short(r["size"] or "?"),
                 "size_desc": f"{cs.vcpu} vCPU / {cs.mem_gb:g} GiB / temp {cs.temp_gb or 0} GiB" if cs else "",
+                "price_impact": discover.price_impact(r["size"], None, r.get("location")) if r.get("size") else None,
+                "eol": discover.retirement(r["size"]) if r.get("size") else None,
                 "candidates": cands, "assessment": S.assess.get(k), "run": S.runs.get(k), "busy": k in S.busy}
 
     # ------------------------------------------------------------------ pages
     @app.get("/")
     def index():
         return render_template("index.html", token=TOKEN, banner=warning.HTML_BANNER, title=warning.WARNING_TITLE,
-                               text=warning.WARNING_TEXT, phrase=warning.CONFIRM_PHRASE)
+                               text=warning.WARNING_TEXT, phrase=warning.CONFIRM_PHRASE, build=version.get())
 
     @app.post("/api/ack")
     def ack():
@@ -338,21 +341,144 @@ def create_app(state: State | None = None, token: str | None = None) -> Flask:
         out.sort(key=lambda j: j["started"], reverse=True)
         return jsonify(jobs=out[:200], since=since)
 
+    # ------------------------------------------------------------------ tenant discovery (read-only)
+    DISCOVER_KEY = "__discover__"
+
+    @app.get("/api/subscriptions")
+    def subscriptions():
+        guard()
+        try:
+            subs = context().subscriptions()
+        except Exception as e:  # noqa: BLE001
+            return jsonify(ok=False, error=f"Cannot list subscriptions: {e}"), 400
+        if not subs:
+            t = S.settings.get("tenant")
+            return jsonify(ok=False, error="No subscription visible - run 'az login'" + (f" --tenant {t}" if t else "")
+                           + " (or set the tenant in Settings)"), 400
+        return jsonify(ok=True, subscriptions=subs, tenant=S.settings.get("tenant") or None)
+
+    @app.post("/api/discover")
+    def start_discover():
+        guard()
+        body = request.json or {}
+        subs = [str(s).strip() for s in body.get("subscriptions") or [] if str(s).strip()]
+        if not subs:
+            return jsonify(ok=False, error="Select at least one subscription"), 400
+        bad = [s for s in subs if not spreadsheet.is_guid(s)]
+        if bad:
+            return jsonify(ok=False, error=f"Not a subscription ID: {', '.join(bad)}"), 400
+        check = bool(body.get("check_skus"))
+        with S.lock:
+            if DISCOVER_KEY in S.busy:
+                return jsonify(ok=False, error="A discovery scan is already running"), 409
+        ctx = context()
+        disc = {"job": None, "status": "running", "subscriptions": subs, "check_skus": check, "result": None,
+                "started": datetime.now().strftime("%H:%M:%S")}
+
+        def fn(echo):
+            try:
+                res = ctx.discover(subs, check_skus=check, echo=echo)
+            except Exception:
+                disc["status"] = "error"
+                raise
+            with S.lock:
+                disc["result"], disc["status"] = res, "done"
+            s = res["summary"]
+            echo(f"discovery: {s['vms']} VM(s), {s['impacted']} price impacted, {s['eol']} with an end of life, "
+                 f"{s['modernize']} to modernize")
+            return {"vms": s["vms"], "impacted": s["impacted"], "eol": s["eol"], "modernize": s["modernize"]}
+        with S.lock:
+            S.discovery = disc
+        disc["job"] = new_job("discover", DISCOVER_KEY, fn)
+        return jsonify(ok=True, job=disc["job"])
+
+    @app.get("/api/discovery")
+    def get_discovery():
+        guard(ack=False)
+        with S.lock:
+            d = S.discovery
+            if not d:
+                return jsonify(discovery=None)
+            job = S.jobs.get(d["job"]) or {}
+            return jsonify(discovery={**{k: v for k, v in d.items()}, "log": job.get("log", [])[-15:]})
+
+    @app.get("/api/discovery.csv")
+    def discovery_csv():
+        guard(ack=False)
+        import csv
+        with S.lock:
+            res = (S.discovery or {}).get("result")
+        if not res:
+            return jsonify(ok=False, error="Run a discovery first"), 404
+        only = request.args.get("impacted") == "1"
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(discover.CSV_HEADER)
+        w.writerows(discover.csv_rows([r for r in res["rows"] if r.get("modernize", r["impacted"]) or not only]))
+        return app.response_class(buf.getvalue(), mimetype="text/csv",
+                                  headers={"Content-Disposition": "attachment; filename=vmmig_discovery.csv"})
+
+    @app.post("/api/discovery/load")
+    def discovery_load():
+        guard()
+        body = request.json or {}
+        with S.lock:
+            res = (S.discovery or {}).get("result")
+            if not res:
+                return jsonify(ok=False, error="Run a discovery first"), 400
+            if S.busy:
+                return jsonify(ok=False, error="Jobs are running"), 409
+            ids = {i.lower() for i in body.get("ids") or []}
+            rows = [r for r in res["rows"] if r["id"].lower() in ids] if ids else res["rows"]
+            rows = discover.to_vmrows(rows, only_impacted=bool(body.get("only_impacted", not ids)))
+            # keep keys unique / stable across reloads
+            for i, r in enumerate(rows, start=1):
+                r.key = f"d{i}"
+            if not rows:
+                return jsonify(ok=False, error="No (non-VMSS) VM to load" + (" - none is impacted by the price changes nor has an end of life" if body.get("only_impacted", not ids) else "")), 400
+            S.rows = {r.key: r.to_dict() for r in rows}
+            S.order = [r.key for r in rows]
+            S.assess, S.runs, S.filename = {}, {}, "tenant discovery"
+        return jsonify(ok=True, count=len(rows))
+
     @app.get("/api/report.csv")
     def report():
         guard(ack=False)
         import csv
         buf = io.StringIO()
         w = csv.writer(buf, delimiter=";")
-        w.writerow(["VM", "Current", "Target", "Status", "Path", "Reasons", "Alternative", "Alternative reason", "Migration"])
+        w.writerow(["VM", "Power state", "Current", "Target", "Status", "Path", "Reasons", "Alternative", "Alternative reason", "Migration",
+                    "Price impact Feb-2027", "Price impact details", "End of life (current)", "End of life (target)"])
         with S.lock:
             for k in S.order:
                 a = S.assess.get(k) or {}
                 reasons = " | ".join(i["message"] for x in ("blockers", "actions", "incomplete") for i in a.get(x) or [])
-                w.writerow([S.rows[k]["name"], S.rows[k]["size"], a.get("target"), a.get("status"), a.get("path"), reasons,
-                            a.get("alternative"), a.get("alternative_reason"), (S.runs.get(k) or {}).get("status")])
+                w.writerow([S.rows[k]["name"], a.get("power_state") or S.rows[k].get("power") or "", S.rows[k]["size"], a.get("target"), a.get("status"), a.get("path"), reasons,
+                            a.get("alternative"), a.get("alternative_reason"), (S.runs.get(k) or {}).get("status"),
+                            "+".join((a.get("price_impact") or {}).get("codes") or []),
+                            (a.get("price_impact") or {}).get("summary"),
+                            ((a.get("end_of_life") or {}).get("current") or {}).get("date"),
+                            ((a.get("end_of_life") or {}).get("target") or {}).get("date")])
         return app.response_class(buf.getvalue(), mimetype="text/csv",
                                   headers={"Content-Disposition": "attachment; filename=vmmig_assessment.csv"})
+
+    @app.get("/api/report.pdf")
+    def report_pdf():
+        guard(ack=False)
+        from vmmig import pdf_report
+        with S.lock:
+            if not S.assess:
+                return jsonify(ok=False, error="Assess at least one VM before exporting the report"), 400
+            keys = list(S.order)
+            rows = {k: dict(S.rows[k]) for k in keys}
+            assess = {k: S.assess[k] for k in keys if k in S.assess}
+            runs = {k: S.runs[k] for k in keys if k in S.runs}
+            d = S.discovery or {}
+            disc = d.get("result") if d.get("status") == "done" else None
+            source = S.filename
+        data = pdf_report.build_pdf(assess, rows=rows, runs=runs, discovery=disc, meta={"source": source})
+        return app.response_class(data, mimetype="application/pdf",
+                                  headers={"Content-Disposition": "attachment; filename=vmmig_assessment.pdf"})
 
     return app
 
